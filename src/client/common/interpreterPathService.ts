@@ -6,7 +6,8 @@
 import * as fs from '../common/platform/fs-paths';
 import { inject, injectable } from 'inversify';
 import { ConfigurationChangeEvent, ConfigurationTarget, Event, EventEmitter, Uri } from 'vscode';
-import { traceError, traceVerbose } from '../logging';
+import * as nodepath from 'path';
+import { traceError, traceVerbose, traceWarn } from '../logging';
 import { IApplicationEnvironment, IWorkspaceService } from './application/types';
 import { PythonSettings } from './configSettings';
 import { isTestExecution } from './constants';
@@ -76,16 +77,18 @@ export class InterpreterPathService implements IInterpreterPathService {
         }
         const defaultInterpreterPath: InspectInterpreterSettingType =
             this.workspaceService.getConfiguration('python', resource)?.inspect<string>('defaultInterpreterPath') ?? {};
+        const workspaceFolderValue = this._getValidatedStoredValue(
+            workspaceFolderSetting?.value,
+            defaultInterpreterPath.workspaceFolderValue,
+        );
+        const workspaceValue = this._getValidatedStoredValue(
+            workspaceSetting?.value,
+            defaultInterpreterPath.workspaceValue,
+        );
         return {
             globalValue: defaultInterpreterPath.globalValue,
-            workspaceFolderValue:
-                !workspaceFolderSetting?.value || workspaceFolderSetting?.value === 'python'
-                    ? defaultInterpreterPath.workspaceFolderValue
-                    : workspaceFolderSetting.value,
-            workspaceValue:
-                !workspaceSetting?.value || workspaceSetting?.value === 'python'
-                    ? defaultInterpreterPath.workspaceValue
-                    : workspaceSetting.value,
+            workspaceFolderValue,
+            workspaceValue,
         };
     }
 
@@ -132,6 +135,27 @@ export class InterpreterPathService implements IInterpreterPathService {
             this._didChangeInterpreterEmitter.fire({ uri: resource, configTarget });
             traceVerbose('Interpreter Path updated', settingKey, pythonPath);
         }
+    }
+
+    /**
+     * Validates a stored interpreter path. If the stored path is an absolute path
+     * that no longer exists on disk, it is treated as stale and the fallback value
+     * from `defaultInterpreterPath` setting is returned instead.
+     */
+    private _getValidatedStoredValue(
+        storedValue: string | undefined,
+        fallbackValue: string | undefined,
+    ): string | undefined {
+        if (!storedValue || storedValue === 'python') {
+            return fallbackValue;
+        }
+        if (nodepath.isAbsolute(storedValue) && !fs.existsSync(storedValue)) {
+            traceWarn(
+                `Stored interpreter path "${storedValue}" no longer exists on disk. Falling back to default setting.`,
+            );
+            return fallbackValue;
+        }
+        return storedValue;
     }
 
     public getSettingKey(

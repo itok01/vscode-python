@@ -455,6 +455,90 @@ suite('Interpreter Path Service', async () => {
         expect(settingValue).to.equal(getCIPythonPath());
     });
 
+    test('Inspecting settings falls back to default if stored workspace folder path does not exist on disk', async () => {
+        const expectedSettingKey = `WORKSPACE_FOLDER_INTERPRETER_PATH_${resource.fsPath}`;
+        const workspaceConfig = TypeMoq.Mock.ofType<WorkspaceConfiguration>();
+        workspaceService.setup((w) => w.workspaceFile).returns(() => undefined);
+        workspaceService.setup((w) => w.getWorkspaceFolderIdentifier(resource)).returns(() => resource.fsPath);
+        workspaceService.setup((w) => w.getConfiguration('python', resource)).returns(() => workspaceConfig.object);
+        workspaceConfig
+            .setup((w) => w.inspect<string>('defaultInterpreterPath'))
+            .returns(
+                () =>
+                    ({
+                        globalValue: 'default/path/to/interpreter',
+                        workspaceFolderValue: 'defaultWorkspaceFolderValue',
+                    } as any),
+            );
+        const workspaceFolderPersistentState = TypeMoq.Mock.ofType<IPersistentState<string | undefined>>();
+        persistentStateFactory
+            .setup((p) => p.createGlobalPersistentState<string | undefined>(expectedSettingKey, undefined))
+            .returns(() => workspaceFolderPersistentState.object);
+        // Return an absolute path that does not exist on disk
+        workspaceFolderPersistentState.setup((p) => p.value).returns(() => '/non/existent/path/to/.venv');
+
+        const settings = interpreterPathService.inspect(resource);
+
+        // Should fall back to the defaultInterpreterPath setting value
+        assert.deepEqual(settings, {
+            globalValue: 'default/path/to/interpreter',
+            workspaceFolderValue: 'defaultWorkspaceFolderValue',
+            workspaceValue: 'defaultWorkspaceFolderValue',
+        });
+    });
+
+    test('Inspecting settings uses stored path if it exists on disk', async () => {
+        const expectedSettingKey = `WORKSPACE_FOLDER_INTERPRETER_PATH_${resource.fsPath}`;
+        const workspaceConfig = TypeMoq.Mock.ofType<WorkspaceConfiguration>();
+        workspaceService.setup((w) => w.workspaceFile).returns(() => undefined);
+        workspaceService.setup((w) => w.getWorkspaceFolderIdentifier(resource)).returns(() => resource.fsPath);
+        workspaceService.setup((w) => w.getConfiguration('python', resource)).returns(() => workspaceConfig.object);
+        workspaceConfig
+            .setup((w) => w.inspect<string>('defaultInterpreterPath'))
+            .returns(
+                () =>
+                    ({
+                        globalValue: 'default/path/to/interpreter',
+                    } as any),
+            );
+        const workspaceFolderPersistentState = TypeMoq.Mock.ofType<IPersistentState<string | undefined>>();
+        persistentStateFactory
+            .setup((p) => p.createGlobalPersistentState<string | undefined>(expectedSettingKey, undefined))
+            .returns(() => workspaceFolderPersistentState.object);
+        // Return an absolute path that exists (use a known system path)
+        workspaceFolderPersistentState.setup((p) => p.value).returns(() => '/usr');
+
+        const settings = interpreterPathService.inspect(resource);
+
+        assert.equal(settings.workspaceFolderValue, '/usr');
+    });
+
+    test('Inspecting settings keeps relative stored paths without validation', async () => {
+        const expectedSettingKey = `WORKSPACE_FOLDER_INTERPRETER_PATH_${resource.fsPath}`;
+        const workspaceConfig = TypeMoq.Mock.ofType<WorkspaceConfiguration>();
+        workspaceService.setup((w) => w.workspaceFile).returns(() => undefined);
+        workspaceService.setup((w) => w.getWorkspaceFolderIdentifier(resource)).returns(() => resource.fsPath);
+        workspaceService.setup((w) => w.getConfiguration('python', resource)).returns(() => workspaceConfig.object);
+        workspaceConfig
+            .setup((w) => w.inspect<string>('defaultInterpreterPath'))
+            .returns(
+                () =>
+                    ({
+                        globalValue: 'default/path/to/interpreter',
+                    } as any),
+            );
+        const workspaceFolderPersistentState = TypeMoq.Mock.ofType<IPersistentState<string | undefined>>();
+        persistentStateFactory
+            .setup((p) => p.createGlobalPersistentState<string | undefined>(expectedSettingKey, undefined))
+            .returns(() => workspaceFolderPersistentState.object);
+        // Relative paths should not be validated (they could be resolved later)
+        workspaceFolderPersistentState.setup((p) => p.value).returns(() => 'relative/path/to/python');
+
+        const settings = interpreterPathService.inspect(resource);
+
+        assert.equal(settings.workspaceFolderValue, 'relative/path/to/python');
+    });
+
     test('If defaultInterpreterPathSetting is changed, an event is fired', async () => {
         const _didChangeInterpreterEmitter = TypeMoq.Mock.ofType<EventEmitter<InterpreterConfigurationScope>>();
         const event = TypeMoq.Mock.ofType<ConfigurationChangeEvent>();
